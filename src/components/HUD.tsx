@@ -2,6 +2,7 @@ import type { FlightState } from "../hooks/useFlightPhysics";
 
 interface HUDProps {
   flightState: FlightState;
+  collected: number;
 }
 
 const compassDir = (h: number) => {
@@ -154,7 +155,7 @@ const HorizonGauge = ({ pitch, roll }: { pitch: number; roll: number }) => {
 const SPEEDO_SIZE = 140;
 const SPEEDO_R = SPEEDO_SIZE / 2;
 const SPEEDO_MIN = 0;    // kts
-const SPEEDO_MAX = 250;  // kts
+const SPEEDO_MAX = 400;  // kts
 const SPEEDO_ARC_START = 135; // degrees from 12 o'clock (7-o'clock position)
 const SPEEDO_ARC_SWEEP = 270; // total arc sweep in degrees
 
@@ -177,8 +178,8 @@ const arcPath = (cx: number, cy: number, r: number, startDeg: number, endDeg: nu
   return `M ${s.x} ${s.y} A ${r} ${r} 0 ${large} 1 ${e.x} ${e.y}`;
 };
 
-const SPEEDO_TICKS = [0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 250];
-const SPEEDO_MINOR = [10, 30, 50, 70, 90, 110, 130, 150, 170, 190, 210, 230, 240];
+const SPEEDO_TICKS = [0, 50, 100, 150, 200, 250, 300, 350, 400];
+const SPEEDO_MINOR = [25, 75, 125, 175, 225, 275, 325, 375];
 
 const SpeedometerGauge = ({ airspeed }: { airspeed: number }) => {
   const needleAngle = speedToAngle(airspeed);
@@ -218,9 +219,18 @@ const SpeedometerGauge = ({ airspeed }: { airspeed: number }) => {
           strokeLinecap="round"
         />
 
-        {/* Red arc (overspeed >200 kts) */}
+        {/* Yellow arc (caution 200-300 kts) */}
         <path
-          d={arcPath(SPEEDO_R, SPEEDO_R, SPEEDO_R - 10, speedToAngle(200), speedToAngle(250))}
+          d={arcPath(SPEEDO_R, SPEEDO_R, SPEEDO_R - 10, speedToAngle(200), speedToAngle(300))}
+          fill="none"
+          stroke="rgba(250,204,21,0.3)"
+          strokeWidth={4}
+          strokeLinecap="round"
+        />
+
+        {/* Red arc (overspeed >300 kts) */}
+        <path
+          d={arcPath(SPEEDO_R, SPEEDO_R, SPEEDO_R - 10, speedToAngle(300), speedToAngle(400))}
           fill="none"
           stroke="rgba(248,113,113,0.35)"
           strokeWidth={4}
@@ -399,7 +409,7 @@ const AltitudeGauge = ({ altitude }: { altitude: number }) => {
   );
 };
 
-const HUD = ({ flightState }: HUDProps) => {
+const HUD = ({ flightState, collected }: HUDProps) => {
   const {
     airspeed, altitude, heading, throttle, verticalSpeed,
     aoa, gForce, stalling, pitch, roll,
@@ -409,6 +419,12 @@ const HUD = ({ flightState }: HUDProps) => {
 
   return (
     <div className="hud">
+      {/* Collected counter */}
+      <div className="hud-collected">
+        <span className="hud-collected-count">{collected}</span>
+        <span className="hud-collected-label">COLLECTED</span>
+      </div>
+
       {/* Right panel — heading, throttle, flight data */}
       <div className="hud-panel hud-right">
         <div className="hud-item">

@@ -1,7 +1,6 @@
 import { useState, useCallback } from "react";
 import { Canvas } from "@react-three/fiber";
 import Scene from "./components/Scene";
-import SceneReady from "./components/SceneReady";
 import Preloader from "./components/Preloader";
 import HUD from "./components/HUD";
 import WindTuner from "./components/WindTuner";
@@ -35,6 +34,9 @@ const App = () => {
   const [cloudParams, setCloudParams] = useState<CloudParams>({ ...DEFAULT_CLOUD_PARAMS });
   const [cameraParams, setCameraParams] = useState<CameraParams>({ ...DEFAULT_CAMERA_PARAMS });
   const [sceneReady, setSceneReady] = useState(false);
+  const [started, setStarted] = useState(false);
+  const [loadStatus, setLoadStatus] = useState("Loading aircraft model...");
+  const [collected, setCollected] = useState(0);
 
   const handleStateUpdate = useCallback((state: FlightState) => {
     setFlightState(state);
@@ -44,28 +46,43 @@ const App = () => {
     setSceneReady(true);
   }, []);
 
-  useWindSound(flightState, windParams);
-  useMusic(musicUrl, 0.8);
+  const handleLoadStatus = useCallback((status: string) => {
+    setLoadStatus(status);
+  }, []);
+
+  const handleStart = useCallback(() => {
+    setStarted(true);
+  }, []);
+
+  const handleCollect = useCallback(() => {
+    setCollected((c) => c + 1);
+  }, []);
+
+  useWindSound(flightState, windParams, started);
+  useMusic(musicUrl, 0.2, started);
 
   return (
     <div className="app">
-      <Preloader ready={sceneReady} />
+      <Preloader ready={sceneReady} status={loadStatus} onStart={handleStart} />
       <Canvas
         shadows
         camera={{ fov: 60, near: 1, far: 50000, position: [0, 205, 20] }}
       >
         <Scene
           onStateUpdate={handleStateUpdate}
+          onReady={handleSceneReady}
+          onLoadStatus={handleLoadStatus}
+          onCollect={handleCollect}
           cloudParams={cloudParams}
           cameraParams={cameraParams}
           throttle={flightState.throttle}
           gForce={flightState.gForce}
+          paused={!started}
         />
-        <SceneReady onReady={handleSceneReady} />
       </Canvas>
-      {sceneReady && (
+      {started && (
         <>
-          <HUD flightState={flightState} />
+          <HUD flightState={flightState} collected={collected} />
           <WindTuner params={windParams} onChange={setWindParams} />
           <CloudTuner params={cloudParams} onChange={setCloudParams} />
           <CameraTuner params={cameraParams} onChange={setCameraParams} />

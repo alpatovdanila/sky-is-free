@@ -53,6 +53,7 @@ const MAX_AIRSPEED = 250;
 export const useWindSound = (
   flightState: FlightState,
   params: WindSoundParams,
+  enabled = true,
 ) => {
   const ctxRef = useRef<AudioContext | null>(null);
   const startedRef = useRef(false);
@@ -124,10 +125,18 @@ export const useWindSound = (
       return src;
     };
 
-    // ── Master ──
+    // ── Master with limiter to prevent clipping at high G ──
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.05;
+    limiter.connect(ctx.destination);
+
     const masterGain = ctx.createGain();
     masterGain.gain.value = 0;
-    masterGain.connect(ctx.destination);
+    masterGain.connect(limiter);
 
     // 1. RUSH — main wind sound
     const rushNoise = makeNoise(0);
@@ -267,42 +276,6 @@ export const useWindSound = (
     let highGTimer = 0;          // seconds accumulated above 5G
     let sustainedGBlend = 0;     // 0-1 eased blend factor
 
-    // Metal squeak system — sporadic creaks under G-load
-    let squeakCooldown = 0;      // seconds until next squeak is allowed
-
-    const triggerSqueak = () => {
-      if (!ctxRef.current) return;
-      const c = ctxRef.current;
-      const now = c.currentTime;
-
-      // Noise grain — 2-6ms, just a tiny click/tick
-      const duration = 0.002 + Math.random() * 0.004;
-      const vol = 0.03 + Math.random() * 0.04;
-
-      // Use a short burst of white noise via a buffer
-      const len = Math.ceil(c.sampleRate * duration);
-      const buf = c.createBuffer(1, len, c.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        d[i] = (Math.random() * 2 - 1);
-      }
-
-      const src = c.createBufferSource();
-      src.buffer = buf;
-
-      // Highpass to keep it sharp and thin
-      const hp = c.createBiquadFilter();
-      hp.type = "highpass";
-      hp.frequency.value = 6000 + Math.random() * 6000;
-      hp.Q.value = 0.5;
-
-      const gain = c.createGain();
-      gain.gain.setValueAtTime(vol, now);
-
-      src.connect(hp).connect(gain).connect(c.destination);
-      src.start(now);
-    };
-
     const update = () => {
       const n = nodesRef.current;
       if (!n || !ctxRef.current) return;
@@ -343,21 +316,24 @@ export const useWindSound = (
       }
 
       // ── RUSH ──
-      const hpFreq = p.rushHPFreq + (driftValue - 57.5) - gFactor * 80;
+      // HP rises during maneuvers — cuts low end, shifts perceived pitch up
+      const maneuverFactor = Math.max(gFactor, aoaFactor);
+      const hpFreq = p.rushHPFreq + (driftValue - 57.5) + maneuverFactor * 400;
       n.rushHP.frequency.linearRampToValueAtTime(Math.max(hpFreq, 20), now + ramp);
-      n.rushHP.Q.linearRampToValueAtTime(p.rushHPQ + gFactor * 0.3, now + ramp);
+      n.rushHP.Q.linearRampToValueAtTime(p.rushHPQ + maneuverFactor * 0.4, now + ramp);
 
-      // LP: opens with speed + mild dive/accel/G influence (reduced from before)
+      // LP opens wide during maneuvers — lets high-frequency hiss through
       const baseLpFreq = p.rushLPIdle + t * (p.rushLPFull - p.rushLPIdle);
-      const diveBoost = vsFactor * 250;       // was 800 — much subtler now
-      const accelBoost = accelFactor * 200;   // was 600 — much subtler now
-      const gLpBoost = gFactor * 400;
-      const lpFreq = Math.max(baseLpFreq + diveBoost + accelBoost + gLpBoost, 50);
+      const diveBoost = vsFactor * 500;
+      const accelBoost = accelFactor * 450;
+      const gLpBoost = gFactor * 1200;
+      const aoaLpBoost = aoaFactor * 800;
+      const lpFreq = Math.max(baseLpFreq + diveBoost + accelBoost + gLpBoost + aoaLpBoost, 50);
       n.rushLP.frequency.linearRampToValueAtTime(lpFreq, now + ramp);
-      n.rushLP.Q.linearRampToValueAtTime(p.rushLPQ + accelFactor * 0.2, now + ramp);
+      n.rushLP.Q.linearRampToValueAtTime(p.rushLPQ + accelFactor * 0.3, now + ramp);
 
       // Rush gain: wind velocity + boost during G and dive
-      const rushGainVal = p.rushGain * t * (1 + gFactor * 0.45 + Math.max(vsFactor, 0) * 0.22);
+      const rushGainVal = p.rushGain * t * (1 + gFactor * 0.8 + Math.max(vsFactor, 0) * 0.4);
       n.rushGain.gain.linearRampToValueAtTime(rushGainVal, now + ramp);
 
       // ── Sustained high-G whistle override (>5G for >2s) ──
@@ -371,24 +347,25 @@ export const useWindSound = (
       const targetBlend = highGTimer > 2 ? Math.min((highGTimer - 2) / 1.5, 1) : 0;
       sustainedGBlend += (targetBlend - sustainedGBlend) * 0.03;
 
-      // ── WHISTLE ──
-      const whistleBase = p.whistleFreq + t * 1000;
-      const whistleAoaShift = aoaFactor * 500;
-      const normalWhistleFreq = whistleBase + whistleAoaShift;
-      const normalWhistleGain = p.whistleGain * t * t + aoaFactor * 0.06 * t;
-      const normalWhistleQ = p.whistleQ + aoaFactor * 1.5;
-      // Sustained high-G: aggressive piercing whistle — high gain, moderate Q
+      // ── WHISTLE — air deflection off control surfaces ──
+      const whistleBase = p.whistleFreq + t * 1200;
+      const whistleAoaShift = aoaFactor * 800;
+      const whistleGShift = gFactor * 600;
+      const normalWhistleFreq = whistleBase + whistleAoaShift + whistleGShift;
+      const normalWhistleGain = p.whistleGain * t * t + aoaFactor * 0.12 * t + gFactor * 0.09 * t;
+      const normalWhistleQ = p.whistleQ + aoaFactor * 1.2 + gFactor * 0.8;
+      // Sustained high-G: mild whistle presence — smooth, no harshness
       const finalWhistleFreq = normalWhistleFreq + (540 - normalWhistleFreq) * sustainedGBlend;
-      const finalWhistleGain = normalWhistleGain + (0.6 - normalWhistleGain) * sustainedGBlend;
-      const finalWhistleQ = normalWhistleQ + sustainedGBlend * 5; // moderate Q — audible but sharp
+      const finalWhistleGain = normalWhistleGain + (0.1 - normalWhistleGain) * sustainedGBlend;
+      const finalWhistleQ = normalWhistleQ + sustainedGBlend * 2;
       n.whistleFilter.frequency.linearRampToValueAtTime(finalWhistleFreq, now + ramp);
       n.whistleFilter.Q.linearRampToValueAtTime(finalWhistleQ, now + ramp);
       n.whistleGain.gain.linearRampToValueAtTime(finalWhistleGain, now + ramp);
 
       // ── BUFFET ──
       const bt = Math.max((spd - 60) / 200, 0);
-      const buffetAoaBoost = aoaFactor * 0.18;
-      const buffetGBoost = gFactor * 0.12;
+      const buffetAoaBoost = aoaFactor * 0.25;
+      const buffetGBoost = gFactor * 0.2;
       n.buffetFilter.frequency.linearRampToValueAtTime(
         p.buffetFreq + gFactor * 40 + aoaFactor * 30, now + ramp
       );
@@ -397,13 +374,13 @@ export const useWindSound = (
         (p.buffetGain + buffetAoaBoost + buffetGBoost) * bt, now + ramp
       );
 
-      // ── G-WHISTLE — high-pitched whine during high-G maneuvers ──
-      const gWhistleOn = Math.max(Math.abs(fs.gForce) - 1.5, 0);
-      const gWhistleFactor = Math.min(gWhistleOn / 2.5, 1);
-      const gWhistleFreq = 4000 + gWhistleFactor * 1500 + t * 500;
+      // ── G-WHISTLE — subtle high-frequency presence during high-G ──
+      const gWhistleOn = Math.max(Math.abs(fs.gForce) - 2, 0);
+      const gWhistleFactor = Math.min(gWhistleOn / 3, 1);
+      const gWhistleFreq = 3500 + gWhistleFactor * 1000 + t * 400;
       n.gWhistleFilter.frequency.linearRampToValueAtTime(gWhistleFreq, now + ramp);
-      n.gWhistleFilter.Q.linearRampToValueAtTime(6 + gWhistleFactor * 6, now + ramp);
-      n.gWhistleGain.gain.linearRampToValueAtTime(gWhistleFactor * 0.053 * t, now + ramp);
+      n.gWhistleFilter.Q.linearRampToValueAtTime(2 + gWhistleFactor * 2, now + ramp);
+      n.gWhistleGain.gain.linearRampToValueAtTime(gWhistleFactor * 0.018 * t, now + ramp);
 
       // ── JET ENGINE — aggressive whoosh + whine tied to throttle ──
       const thr = fs.throttle / 100; // 0-1
@@ -433,21 +410,6 @@ export const useWindSound = (
       n.jetRumbleOsc.frequency.linearRampToValueAtTime(rumbleFreq, now + 0.15);
       n.jetRumbleGain.gain.linearRampToValueAtTime(thrAboveIdle * 0.025, now + 0.1);
 
-      // ── METAL SQUEAKS — sporadic creaks, more frequent under G-load ──
-      const frameDt2 = 1 / 60;
-      squeakCooldown -= frameDt2;
-      if (squeakCooldown <= 0) {
-        const absG = Math.abs(fs.gForce);
-        // Probability per frame: none below 1.2G, ramps up with G
-        const gStress = Math.max(absG - 1.2, 0);
-        const squeakChance = gStress * 0.03; // ~3% per frame per G above 1.2
-        if (Math.random() < squeakChance) {
-          triggerSqueak();
-          // Cooldown: shorter at high G (more frequent), longer at low G
-          squeakCooldown = 0.3 + Math.random() * (2.0 / Math.max(gStress, 0.5));
-        }
-      }
-
       // ── Master ──
       n.masterGain.gain.linearRampToValueAtTime(p.masterVol, now + ramp);
 
@@ -458,13 +420,13 @@ export const useWindSound = (
   }, []);
 
   useEffect(() => {
-    window.addEventListener("click", buildGraph, { once: true });
-    window.addEventListener("keydown", buildGraph, { once: true });
+    if (!enabled) return;
+    buildGraph();
     return () => {
-      window.removeEventListener("click", buildGraph);
-      window.removeEventListener("keydown", buildGraph);
       cancelAnimationFrame(rafRef.current);
       ctxRef.current?.close();
+      ctxRef.current = null;
+      startedRef.current = false;
     };
-  }, [buildGraph]);
+  }, [enabled, buildGraph]);
 };

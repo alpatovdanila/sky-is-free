@@ -8,7 +8,7 @@ import { useEffect, useRef, useCallback } from "react";
 
 const CROSSFADE_DURATION = 4; // seconds of crossfade overlap
 
-export const useMusic = (url: string, volume = 0.35) => {
+export const useMusic = (url: string, volume = 0.35, enabled = true) => {
   const ctxRef = useRef<AudioContext | null>(null);
   const bufferRef = useRef<AudioBuffer | null>(null);
   const startedRef = useRef(false);
@@ -76,17 +76,17 @@ export const useMusic = (url: string, volume = 0.35) => {
   }, [url, scheduleNext]);
 
   useEffect(() => {
-    const start = () => init();
-    window.addEventListener("click", start, { once: true });
-    window.addEventListener("keydown", start, { once: true });
+    if (!enabled) return;
+    init();
     return () => {
-      window.removeEventListener("click", start);
-      window.removeEventListener("keydown", start);
       clearTimeout(timerRef.current);
       if (activeRef.current) {
         try { activeRef.current.source.stop(); } catch (_) { /* */ }
+        activeRef.current = null;
       }
       ctxRef.current?.close();
+      ctxRef.current = null;
+      startedRef.current = false;
     };
-  }, [init]);
+  }, [enabled, init]);
 };

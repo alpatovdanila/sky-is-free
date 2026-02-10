@@ -27,24 +27,15 @@ export interface CloudParams {
 
 export const DEFAULT_CLOUD_PARAMS: CloudParams = {
   count: 200,
-  fieldSize: 21000,
-  layerY: 1450,
+  fieldSize: 20000,
+  layerY: 2200,
   spreadY: 300,
-  puffsPerCloud: 10,
-  clusterRadius: 2000,
-  puffSizeMin: 375,
-  puffSizeMax: 1600,
+  puffsPerCloud: 20,
+  clusterRadius: 1100,
+  puffSizeMin: 900,
+  puffSizeMax: 2500,
   opacity: 0.7,
   brightness: 1.05,
-};
-
-// Seeded PRNG
-const seedRand = (seed: number) => {
-  let s = seed;
-  return () => {
-    s = (s * 16807 + 0) % 2147483647;
-    return (s - 1) / 2147483646;
-  };
 };
 
 // ─── Procedural cloud texture generation ────────────────────────────────────
@@ -52,8 +43,10 @@ const seedRand = (seed: number) => {
 const CLOUD_TEXTURE_URL =
   "https://rawcdn.githack.com/pmndrs/drei-assets/9225a9f1fbd449d9411125c2f419b843d0308c9f/cloud.png";
 
-function loadCloudTexture(): THREE.Texture {
-  const tex = new THREE.TextureLoader().load(CLOUD_TEXTURE_URL);
+function loadCloudTexture(onLoaded?: () => void): THREE.Texture {
+  const tex = new THREE.TextureLoader().load(CLOUD_TEXTURE_URL, () => {
+    onLoaded?.();
+  });
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -203,39 +196,49 @@ void main() {
 }
 `;
 
-// ─── Cloud generation ───────────────────────────────────────────────────────
+// ─── World-space deterministic hash for cloud placement ─────────────────────
 
-const MAX_PUFFS = 3000;
+const cloudHash = (cx: number, cz: number, salt: number) => {
+  let h = cx * 374761393 + cz * 668265263 + salt * 1013904223;
+  h = ((h ^ (h >> 13)) * 1274126177) | 0;
+  return ((h ^ (h >> 16)) >>> 0) / 4294967296; // 0–1
+};
 
-const CloudLayer = ({ params }: { params: CloudParams }) => {
+// ─── Cloud generation (infinite, world-space grid) ──────────────────────────
+
+const CLOUD_CELL = 1500;          // world units per cloud cell
+const CLOUD_VIEW_RADIUS = 8;      // cells visible in each direction
+const CLOUD_GRID = CLOUD_VIEW_RADIUS * 2 + 1;
+const MAX_CELLS = CLOUD_GRID * CLOUD_GRID;
+const CLOUD_DENSITY = 0.8;        // probability a cell has a cloud
+
+const CloudLayer = ({ params, onTextureLoaded }: { params: CloudParams; onTextureLoaded?: () => void }) => {
   const p = params;
   const matRef = useRef<THREE.ShaderMaterial>(null);
+  const meshRef = useRef<THREE.InstancedMesh | null>(null);
+  const lastCellRef = useRef<{ x: number; z: number } | null>(null);
+  const paramsVersionRef = useRef(0);
+  const prevParamsRef = useRef(params);
 
-  // Load realistic cloud texture
-  const texture = useMemo(() => loadCloudTexture(), []);
+  // Bump version when any cloud-shape param changes so rebuild is forced
+  if (
+    prevParamsRef.current.puffsPerCloud !== p.puffsPerCloud ||
+    prevParamsRef.current.clusterRadius !== p.clusterRadius ||
+    prevParamsRef.current.puffSizeMin !== p.puffSizeMin ||
+    prevParamsRef.current.puffSizeMax !== p.puffSizeMax ||
+    prevParamsRef.current.layerY !== p.layerY ||
+    prevParamsRef.current.spreadY !== p.spreadY
+  ) {
+    paramsVersionRef.current++;
+    prevParamsRef.current = p;
+  }
 
-  const uniforms = useMemo(
-    () => ({
-      uCloudTex: { value: texture },
-      uOpacity: { value: p.opacity },
-      uBrightness: { value: p.brightness },
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [texture]
-  );
+  const texture = useMemo(() => loadCloudTexture(onTextureLoaded), [onTextureLoaded]);
 
-  useFrame(() => {
-    if (!matRef.current) return;
-    matRef.current.uniforms.uOpacity.value = p.opacity;
-    matRef.current.uniforms.uBrightness.value = p.brightness;
-  });
+  // Build the InstancedMesh once with enough capacity
+  const maxPuffs = MAX_CELLS * p.puffsPerCloud;
 
-  const mesh = useMemo(() => {
-    const rand = seedRand(42);
-    const count = Math.min(p.count, 200);
-    const ppc = p.puffsPerCloud;
-    const totalPuffs = Math.min(count * ppc, MAX_PUFFS);
-
+  const { im, randomAttr, mat } = useMemo(() => {
     const geo = new THREE.PlaneGeometry(1, 1);
 
     const mat = new THREE.ShaderMaterial({
@@ -251,83 +254,98 @@ const CloudLayer = ({ params }: { params: CloudParams }) => {
       side: THREE.DoubleSide,
     });
 
-    const im = new THREE.InstancedMesh(geo, mat, totalPuffs);
+    const im = new THREE.InstancedMesh(geo, mat, maxPuffs);
+    im.frustumCulled = false;
+    im.renderOrder = 1;
+    im.castShadow = false;
+    im.count = 0;
+
+    const randoms = new Float32Array(maxPuffs);
+    const randomAttr = new THREE.InstancedBufferAttribute(randoms, 1);
+    im.geometry.setAttribute("aRandom", randomAttr);
+
+    return { im, randomAttr, mat };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [texture, maxPuffs]);
+
+  // Populate instances based on camera position
+  const lastVersionRef = useRef(-1);
+  const rebuildInstances = (camX: number, camZ: number) => {
+    const cellX = Math.round(camX / CLOUD_CELL);
+    const cellZ = Math.round(camZ / CLOUD_CELL);
+
+    const last = lastCellRef.current;
+    const versionChanged = lastVersionRef.current !== paramsVersionRef.current;
+    if (last && last.x === cellX && last.z === cellZ && !versionChanged) return;
+    lastCellRef.current = { x: cellX, z: cellZ };
+    lastVersionRef.current = paramsVersionRef.current;
+
     const matrix = new THREE.Matrix4();
-
-    // Per-instance random attribute for UV randomization
-    const randoms = new Float32Array(totalPuffs);
-
+    const ppc = p.puffsPerCloud;
     let idx = 0;
-    for (let c = 0; c < count && idx < totalPuffs; c++) {
-      const cx = (rand() - 0.5) * p.fieldSize;
-      const cz = (rand() - 0.5) * p.fieldSize;
-      const cy = p.layerY + (rand() - 0.5) * p.spreadY;
 
-      for (let j = 0; j < ppc && idx < totalPuffs; j++) {
-        const angle = rand() * Math.PI * 2;
-        const rFrac = rand();
-        const radius = rFrac * p.clusterRadius;
-        const px = cx + Math.cos(angle) * radius;
-        const pz = cz + Math.sin(angle) * radius;
-        const heightBias = (1 - rFrac) * p.clusterRadius * 0.25;
-        const py = cy + (rand() - 0.4) * 50 + heightBias;
+    for (let dx = -CLOUD_VIEW_RADIUS; dx <= CLOUD_VIEW_RADIUS; dx++) {
+      for (let dz = -CLOUD_VIEW_RADIUS; dz <= CLOUD_VIEW_RADIUS; dz++) {
+        const cx = cellX + dx;
+        const cz = cellZ + dz;
 
-        const s = p.puffSizeMin + rand() * (p.puffSizeMax - p.puffSizeMin);
-        const sY = s * (0.5 + rand() * 0.4);
+        // Deterministic: does this cell have a cloud?
+        if (cloudHash(cx, cz, 0) > CLOUD_DENSITY) continue;
 
-        const clusterHeight = (py - (cy - p.spreadY * 0.5)) / (p.spreadY + p.clusterRadius * 0.25);
-        const hFrac = Math.max(0, Math.min(1, clusterHeight));
+        // Cloud center in world space (deterministic)
+        const worldCX = cx * CLOUD_CELL + (cloudHash(cx, cz, 1) - 0.5) * CLOUD_CELL * 0.8;
+        const worldCZ = cz * CLOUD_CELL + (cloudHash(cx, cz, 2) - 0.5) * CLOUD_CELL * 0.8;
+        const worldCY = p.layerY + (cloudHash(cx, cz, 3) - 0.5) * p.spreadY;
 
-        // Random seed for this instance's UV variation
-        randoms[idx] = rand();
+        for (let j = 0; j < ppc && idx < maxPuffs; j++) {
+          const salt = j * 7;
+          const angle = cloudHash(cx * 31 + cz * 17, j, salt + 4) * Math.PI * 2;
+          const rFrac = cloudHash(cx * 31 + cz * 17, j, salt + 5);
+          const radius = rFrac * p.clusterRadius;
+          const px = worldCX + Math.cos(angle) * radius;
+          const pz = worldCZ + Math.sin(angle) * radius;
+          const heightBias = (1 - rFrac) * p.clusterRadius * 0.25;
+          const py = worldCY + (cloudHash(cx * 31 + cz * 17, j, salt + 6) - 0.4) * 50 + heightBias;
 
-        matrix.set(
-          s, 0, 0, px,
-          0, sY, 0, py,
-          0, 0, s, pz,
-          0, 0, 0, hFrac
-        );
+          const s = p.puffSizeMin + cloudHash(cx * 31 + cz * 17, j, salt + 7) * (p.puffSizeMax - p.puffSizeMin);
+          const sY = s * (0.5 + cloudHash(cx * 31 + cz * 17, j, salt + 8) * 0.4);
 
-        im.setMatrixAt(idx, matrix);
-        idx++;
+          const clusterH = (py - (worldCY - p.spreadY * 0.5)) / (p.spreadY + p.clusterRadius * 0.25);
+          const hFrac = Math.max(0, Math.min(1, clusterH));
+
+          (randomAttr.array as Float32Array)[idx] = cloudHash(cx * 31 + cz * 17, j, salt + 9);
+
+          matrix.set(
+            s, 0, 0, px,
+            0, sY, 0, py,
+            0, 0, s, pz,
+            0, 0, 0, hFrac
+          );
+          im.setMatrixAt(idx, matrix);
+          idx++;
+        }
       }
     }
 
-    // Attach per-instance random attribute
-    const randomAttr = new THREE.InstancedBufferAttribute(randoms.slice(0, idx), 1);
-    im.geometry.setAttribute("aRandom", randomAttr);
-
     im.count = idx;
     im.instanceMatrix.needsUpdate = true;
-    im.frustumCulled = false;
-    im.renderOrder = 1;
-    im.castShadow = true;
+    randomAttr.needsUpdate = true;
+  };
 
-    // Custom depth material so shadow map uses the same billboard + alpha logic
-    const depthMat = new THREE.ShaderMaterial({
-      vertexShader: cloudDepthVert,
-      fragmentShader: cloudDepthFrag,
-      uniforms: {
-        uCloudTex: { value: texture },
-      },
-    });
-    im.customDepthMaterial = depthMat;
-
-    matRef.current = mat;
-    return im;
-  }, [
-    p.count, p.fieldSize, p.layerY, p.spreadY,
-    p.puffsPerCloud, p.clusterRadius, p.puffSizeMin, p.puffSizeMax,
-    texture,
-  ]);
+  useFrame(({ camera }) => {
+    if (matRef.current) {
+      matRef.current.uniforms.uOpacity.value = p.opacity;
+      matRef.current.uniforms.uBrightness.value = p.brightness;
+    }
+    rebuildInstances(camera.position.x, camera.position.z);
+  });
 
   useEffect(() => {
-    if (mesh.material instanceof THREE.ShaderMaterial) {
-      matRef.current = mesh.material;
-    }
-  }, [mesh]);
+    matRef.current = mat;
+    meshRef.current = im;
+  }, [mat, im]);
 
-  return <primitive object={mesh} />;
+  return <primitive object={im} />;
 };
 
 // ─── Cloud fog ──────────────────────────────────────────────────────────────
@@ -437,7 +455,7 @@ const Sun = () => {
 
 // ─── Environment ────────────────────────────────────────────────────────────
 
-const Environment = ({ cloudParams }: { cloudParams: CloudParams }) => (
+const Environment = ({ cloudParams, onCloudTextureLoaded }: { cloudParams: CloudParams; onCloudTextureLoaded?: () => void }) => (
   <>
     <color attach="background" args={["#4a90d9"]} />
     <Sun />
@@ -457,7 +475,7 @@ const Environment = ({ cloudParams }: { cloudParams: CloudParams }) => (
     />
     <ambientLight intensity={1.0} color="#8eaacc" />
     <fog attach="fog" args={["#7ab0d4", 5000, 30000]} />
-    <CloudLayer params={cloudParams} />
+    <CloudLayer params={cloudParams} onTextureLoaded={onCloudTextureLoaded} />
     <CloudFog params={cloudParams} />
   </>
 );

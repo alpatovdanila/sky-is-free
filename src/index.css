@@ -126,6 +126,33 @@ canvas {
   color: rgba(34, 211, 238, 0.5);
 }
 
+/* Collected counter */
+.hud-collected {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(34, 211, 238, 0.2);
+  border-radius: 8px;
+  padding: 10px 16px;
+}
+
+.hud-collected-count {
+  font-size: 24px;
+  font-weight: 700;
+  color: #22d3ee;
+}
+
+.hud-collected-label {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: rgba(34, 211, 238, 0.5);
+}
+
 /* Crosshair */
 .hud-crosshair {
   position: absolute;
@@ -495,5 +522,23 @@ canvas {
   color: rgba(34, 211, 238, 0.5);
   letter-spacing: 2px;
   text-transform: uppercase;
+}
+
+.preloader-start {
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 16px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: #22d3ee;
+  background: transparent;
+  border: 1px solid rgba(34, 211, 238, 0.3);
+  padding: 14px 48px;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.preloader-start:hover {
+  background: rgba(34, 211, 238, 0.1);
+  border-color: #22d3ee;
 }
 

@@ -18,7 +18,7 @@ export interface FlightState {
 }
 
 // ─── Aircraft configuration (motor-glider / sailplane with auxiliary engine) ──
-const MASS = 450;                                    // kg  (light motor-glider)
+const MASS = 600;                                    // kg  (motor-glider)
 const WING_AREA = 18;                                // m²  (long, efficient wing)
 const WINGSPAN = 18;                                 // m   (long glider wingspan)
 const ASPECT_RATIO = (WINGSPAN * WINGSPAN) / WING_AREA; // = 18 (very high for glider)
@@ -27,31 +27,30 @@ const CD_PARASITIC = 0.012;                          // very clean, streamlined 
 const CL_SLOPE = 6.0;                               // dCL/dα per radian (efficient wing)
 const CL_MAX = 1.5;                                  // higher CL max — long wing
 const ALPHA_STALL = CL_MAX / CL_SLOPE;              // ≈ 0.25 rad ≈ 14.3°
-const MAX_THRUST = 5000;                             // N   (jet engine — strong for climb)
-const IDLE_THRUST_FRACTION = 0.15;                   // 15% idle = ~750N, sustains 5° climb at 90 kts
+const MAX_THRUST = 4000;                             // N   (auxiliary engine — strong for climb)
+const IDLE_THRUST_FRACTION = 0.03;                   // 3% idle ≈ 120N — glider slowly descends
 const G = 9.81;                                      // m/s²
 const RHO_SEA_LEVEL = 1.225;                         // kg/m³
 const SCALE_HEIGHT = 8500;                           // m
 
 // ─── Control surface authority ───────────────────────────────────────────────
 //     Gliders have gentle, precise controls — not snappy like a fighter
-const PITCH_AUTHORITY = 1.2;    // rad/s at reference speed
-const ROLL_AUTHORITY = 1.8;     // rad/s at reference speed
-const YAW_AUTHORITY = 0.4;      // rad/s at reference speed
+const PITCH_AUTHORITY = 1.0;    // rad/s at reference speed — measured, deliberate
+const ROLL_AUTHORITY = 1.5;     // rad/s at reference speed — long wings = slower roll
+const YAW_AUTHORITY = 0.35;    // rad/s at reference speed — rudder is small
 const REFERENCE_SPEED = 46;     // m/s — ≈90 kts, cruise speed
-const EFFECTIVENESS_CAP = 1.8;  // controls effective across wider speed range
+const EFFECTIVENESS_CAP = 1.3;  // controls don't get wildly overpowered at speed
 
 // ─── Aerodynamic damping (stability) ────────────────────────────────────────
-//     Gliders are inherently stable — long wings provide strong damping
-const PITCH_DAMPING = 4.0;     // strong pitch damping — stable platform
-const ROLL_DAMPING = 2.5;      // long wings resist roll changes
-const YAW_DAMPING = 5.0;       // strong yaw damping — long fuselage
-const PITCH_STABILITY = 6.0;   // strong restoring moment — very stable
-const PITCH_STABILITY_PROGRESSIVE = 12.0; // strong nose-down near stall
-const YAW_STABILITY = 5.0;     // strong weathervane effect
+const PITCH_DAMPING = 3.0;     // moderate pitch damping — needs active flying
+const ROLL_DAMPING = 2.0;      // moderate — long wings damp but not excessively
+const YAW_DAMPING = 4.0;       // long fuselage resists yaw
+const PITCH_STABILITY = 4.0;   // moderate restoring moment — pilot must manage pitch
+const PITCH_STABILITY_PROGRESSIVE = 18.0; // strong nose-down push near stall — punishing
+const YAW_STABILITY = 4.0;     // weathervane effect
 
 // ─── Adverse yaw & torque effects ───────────────────────────────────────────
-const ADVERSE_YAW = 0.10;      // less adverse yaw — long wings, coordinated
+const ADVERSE_YAW = 0.15;      // noticeable adverse yaw — long wings
 const ENGINE_TORQUE = 0.008;   // very small motor, minimal torque effect
 
 // ─── Unit conversions ────────────────────────────────────────────────────────
@@ -76,7 +75,7 @@ function computeTrim(alt: number, speed: number) {
 const TRIM = computeTrim(INITIAL_ALT, INITIAL_SPEED);
 const INITIAL_THROTTLE = IDLE_THRUST_FRACTION;
 
-// Throttle behavior: idles at 10%, Shift boosts to 100%, snaps back on release
+// Throttle behavior: idles at 3%, Shift boosts to 100%, snaps back on release
 const IDLE_THROTTLE = IDLE_THRUST_FRACTION;
 const BOOST_RAMP_UP = 0.8;      // slower spool up when Shift held
 const BOOST_SNAP_BACK = 1.5;    // slower spool down on release
@@ -111,7 +110,7 @@ export const useFlightPhysics = (
     const airplane = groupRef.current;
 
     // ── Throttle (keyboard) ──────────────────────────────────────────────
-    // Shift = boost engine to 100%, release snaps back to 10% idle
+    // Shift = boost engine to 100%, release snaps back to idle
     const shiftHeld = isPressed("ShiftLeft") || isPressed("ShiftRight");
 
     if (shiftHeld) {
@@ -167,12 +166,16 @@ export const useFlightPhysics = (
     } else {
       stalling = true;
       const overStall = absAlpha - ALPHA_STALL;
-      CL = Math.sign(alpha) * CL_MAX * Math.exp(-2.5 * overStall);
+      // Sharp lift loss post-stall — decisive, not gradual
+      CL = Math.sign(alpha) * CL_MAX * Math.exp(-4.0 * overStall);
     }
 
     // ── Drag coefficient ───────────────────────────────────────────────────
     const CD_induced = (CL * CL) / (Math.PI * ASPECT_RATIO * OSWALD_EFFICIENCY);
-    const CD = CD_PARASITIC + CD_induced;
+    // Extra profile drag at high AoA — deflected airflow creates turbulence
+    const aoaExcessDrag = Math.max(absAlpha - 0.08, 0);
+    const CD_profile = aoaExcessDrag * aoaExcessDrag * 2.0;
+    const CD = CD_PARASITIC + CD_induced + CD_profile;
 
     // ── Forces ─────────────────────────────────────────────────────────────
     _force.set(0, 0, 0);
@@ -223,13 +226,21 @@ export const useFlightPhysics = (
     // Pitch stability — restores toward trim AoA
     av.x -= (alpha - alphaTrim) * PITCH_STABILITY * effectiveness * dt;
 
-    // Progressive pitch stability near stall
+    // Progressive pitch stability near stall — strong nose-down push
     const alphaExcess = Math.abs(alpha) - Math.abs(alphaTrim);
     if (alphaExcess > 0) {
       const alphaRange = ALPHA_STALL - Math.abs(alphaTrim);
       const alphaRatio = Math.min(alphaExcess / alphaRange, 1);
       const progressive = alphaRatio * alphaRatio * alphaRatio;
       av.x -= Math.sign(alpha) * progressive * PITCH_STABILITY_PROGRESSIVE * effectiveness * dt;
+    }
+
+    // Stall roll instability — wing drop tendency near/past stall
+    if (absAlpha > ALPHA_STALL * 0.8) {
+      const stallProximity = Math.min((absAlpha - ALPHA_STALL * 0.8) / (ALPHA_STALL * 0.4), 1);
+      if (Math.random() < stallProximity * 0.15) {
+        av.z += (Math.random() - 0.5) * stallProximity * 0.4;
+      }
     }
 
     // Weathervane yaw stability
@@ -240,21 +251,33 @@ export const useFlightPhysics = (
       av.y += av.z * ADVERSE_YAW * effectiveness * dt;
     }
 
-    // Engine torque — jets have negligible torque, skip for stability
-    // (no propeller torque in a jet/glider)
-
-    // Angular damping
-    av.x *= Math.exp(-PITCH_DAMPING * dt);
-    av.y *= Math.exp(-YAW_DAMPING * dt);
-    av.z *= Math.exp(-ROLL_DAMPING * dt);
+    // Angular damping — mild extra at very low speed to prevent numerical jitter
+    const lowSpeedFactor = 1 + Math.max(1 - speed / (REFERENCE_SPEED * 0.5), 0) * 1.5;
+    av.x *= Math.exp(-PITCH_DAMPING * lowSpeedFactor * dt);
+    av.y *= Math.exp(-YAW_DAMPING * lowSpeedFactor * dt);
+    av.z *= Math.exp(-ROLL_DAMPING * lowSpeedFactor * dt);
 
     // Dead-zone: kill micro-oscillations when no input is given
     const noInput = pitchInput === 0 && rollInput === 0 && yawInput === 0;
     if (noInput) {
-      const deadZone = 0.0005;
+      const deadZone = 0.001;
       if (Math.abs(av.x) < deadZone) av.x = 0;
       if (Math.abs(av.y) < deadZone) av.y = 0;
       if (Math.abs(av.z) < deadZone) av.z = 0;
+    }
+
+    // Sporadic air turbulence — occasional gentle roll nudges
+    if (hasAirspeed && Math.random() < 0.02) {
+      av.z += (Math.random() - 0.5) * 0.06 * Math.min(speed / REFERENCE_SPEED, 1);
+    }
+
+    // High-speed buffet — airframe vibration above 200 kts
+    const speedKts = speed * MS_TO_KNOTS;
+    if (speedKts > 170) {
+      const overspeed = Math.min((speedKts - 170) / 130, 1); // ramps gently 170-300 kts
+      const intensity = overspeed * overspeed;
+      av.z += (Math.random() - 0.5) * intensity * 0.15 * dt * 60;
+      av.x += (Math.random() - 0.5) * intensity * 0.04 * dt * 60;
     }
 
     // Apply angular velocity as rotation
