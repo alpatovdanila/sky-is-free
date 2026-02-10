@@ -139,62 +139,62 @@ void main() {
 // ─── Shadow depth shader for clouds ──────────────────────────────────────────
 // Used as customDepthMaterial so the shadow map respects billboard transform + alpha
 
-const cloudDepthVert = /* glsl */ `
-attribute float aRandom;
-varying vec2 vUv;
+// const cloudDepthVert =  glsl */ `
+// attribute float aRandom;
+// varying vec2 vUv;
 
-void main() {
-  float angle = aRandom * 6.2831853;
-  float flipX = step(0.5, fract(aRandom * 7.31)) * 2.0 - 1.0;
-  float flipY = step(0.5, fract(aRandom * 13.17)) * 2.0 - 1.0;
+// void main() {
+//   float angle = aRandom * 6.2831853;
+//   float flipX = step(0.5, fract(aRandom * 7.31)) * 2.0 - 1.0;
+//   float flipY = step(0.5, fract(aRandom * 13.17)) * 2.0 - 1.0;
 
-  vec2 centeredUv = (uv - 0.5) * vec2(flipX, flipY);
-  float cosA = cos(angle);
-  float sinA = sin(angle);
-  vUv = vec2(
-    centeredUv.x * cosA - centeredUv.y * sinA,
-    centeredUv.x * sinA + centeredUv.y * cosA
-  ) + 0.5;
+//   vec2 centeredUv = (uv - 0.5) * vec2(flipX, flipY);
+//   float cosA = cos(angle);
+//   float sinA = sin(angle);
+//   vUv = vec2(
+//     centeredUv.x * cosA - centeredUv.y * sinA,
+//     centeredUv.x * sinA + centeredUv.y * cosA
+//   ) + 0.5;
 
-  vec3 iPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-  vec3 iScale = vec3(
-    length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2])),
-    length(vec3(instanceMatrix[1][0], instanceMatrix[1][1], instanceMatrix[1][2])),
-    length(vec3(instanceMatrix[2][0], instanceMatrix[2][1], instanceMatrix[2][2]))
-  );
+//   vec3 iPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+//   vec3 iScale = vec3(
+//     length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2])),
+//     length(vec3(instanceMatrix[1][0], instanceMatrix[1][1], instanceMatrix[1][2])),
+//     length(vec3(instanceMatrix[2][0], instanceMatrix[2][1], instanceMatrix[2][2]))
+//   );
 
-  vec4 worldCenter = modelMatrix * vec4(iPos, 1.0);
+//   vec4 worldCenter = modelMatrix * vec4(iPos, 1.0);
 
-  vec3 toCamera = cameraPosition - worldCenter.xyz;
-  toCamera.y = 0.0;
-  float len = length(toCamera);
-  if (len > 0.001) toCamera /= len;
-  else toCamera = vec3(0.0, 0.0, 1.0);
+//   vec3 toCamera = cameraPosition - worldCenter.xyz;
+//   toCamera.y = 0.0;
+//   float len = length(toCamera);
+//   if (len > 0.001) toCamera /= len;
+//   else toCamera = vec3(0.0, 0.0, 1.0);
 
-  vec3 right = vec3(toCamera.z, 0.0, -toCamera.x);
-  vec3 up = vec3(0.0, 1.0, 0.0);
+//   vec3 right = vec3(toCamera.z, 0.0, -toCamera.x);
+//   vec3 up = vec3(0.0, 1.0, 0.0);
 
-  vec3 localOffset = right * position.x * iScale.x
-                   + up    * position.y * iScale.y;
+//   vec3 localOffset = right * position.x * iScale.x
+//                    + up    * position.y * iScale.y;
 
-  vec4 worldPos = vec4(worldCenter.xyz + localOffset, 1.0);
-  gl_Position = projectionMatrix * viewMatrix * worldPos;
-}
-`;
+//   vec4 worldPos = vec4(worldCenter.xyz + localOffset, 1.0);
+//   gl_Position = projectionMatrix * viewMatrix * worldPos;
+// }
+// `;
 
-const cloudDepthFrag = /* glsl */ `
-#include <packing>
-uniform sampler2D uCloudTex;
-varying vec2 vUv;
+// const cloudDepthFrag = /* glsl */ `
+// #include <packing>
+// uniform sampler2D uCloudTex;
+// varying vec2 vUv;
 
-void main() {
-  vec2 uv = clamp(vUv, 0.0, 1.0);
-  vec4 tex = texture2D(uCloudTex, uv);
-  // Higher alpha threshold for shadows — avoids noisy fringes
-  if (tex.a < 0.25) discard;
-  gl_FragColor = packDepthToRGBA(gl_FragCoord.z);
-}
-`;
+// void main() {
+//   vec2 uv = clamp(vUv, 0.0, 1.0);
+//   vec4 tex = texture2D(uCloudTex, uv);
+//   // Higher alpha threshold for shadows — avoids noisy fringes
+//   if (tex.a < 0.25) discard;
+//   gl_FragColor = packDepthToRGBA(gl_FragCoord.z);
+// }
+// `;
 
 // ─── World-space deterministic hash for cloud placement ─────────────────────
 

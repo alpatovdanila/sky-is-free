@@ -221,7 +221,7 @@ const Collectibles = ({ cloudParams, airplaneRef, onCollect }: CollectiblesProps
     lastCellRef.current = { x: cellX, z: cellZ };
 
     const layerY = cloudParams.layerY;
-    const spreadY = cloudParams.spreadY;
+    // const spreadY = cloudParams.spreadY;
     const positions = positionsRef.current;
     const keys: string[] = [];
     let idx = 0;

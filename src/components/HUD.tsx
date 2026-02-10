@@ -411,11 +411,11 @@ const AltitudeGauge = ({ altitude }: { altitude: number }) => {
 
 const HUD = ({ flightState, collected }: HUDProps) => {
   const {
-    airspeed, altitude, heading, throttle, verticalSpeed,
+    airspeed, altitude, heading, throttle, 
     aoa, gForce, stalling, pitch, roll,
   } = flightState;
 
-  const vsiSign = verticalSpeed >= 0 ? "+" : "";
+  // const vsiSign = verticalSpeed >= 0 ? "+" : "";
 
   return (
     <div className="hud">

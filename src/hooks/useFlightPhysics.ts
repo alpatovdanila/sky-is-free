@@ -51,7 +51,7 @@ const YAW_STABILITY = 4.0;     // weathervane effect
 
 // ─── Adverse yaw & torque effects ───────────────────────────────────────────
 const ADVERSE_YAW = 0.15;      // noticeable adverse yaw — long wings
-const ENGINE_TORQUE = 0.008;   // very small motor, minimal torque effect
+// const ENGINE_TORQUE = 0.008;   // very small motor, minimal torque effect
 
 // ─── Unit conversions ────────────────────────────────────────────────────────
 const MS_TO_KNOTS = 1.94384;

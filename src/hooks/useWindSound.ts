@@ -385,7 +385,7 @@ export const useWindSound = (
       // ── JET ENGINE — aggressive whoosh + whine tied to throttle ──
       const thr = fs.throttle / 100; // 0-1
       const thrAboveIdle = Math.max(thr - 0.1, 0) / 0.9; // 0 at 10% idle, 1 at 100%
-      const thrSq = thrAboveIdle * thrAboveIdle; // squared for aggressive curve
+      // const thrSq = thrAboveIdle * thrAboveIdle; // squared for aggressive curve
 
       // Whoosh: high-passed rush — HP sweeps up with throttle for aggressive hiss
       const jetWhooshHpFreq = 600 + thrAboveIdle * 1500; // 600-2100 Hz — pushes into high range
