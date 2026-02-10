@@ -6,6 +6,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl'
 export default defineConfig({
   plugins: [react(), basicSsl()],
   assetsInclude: ['**/*.glb'],
+  base: '/sky-is-free/',
   server: {
     // Expose on the local network so the VR headset browser can reach this machine.
     host: true,
