@@ -4,7 +4,7 @@ import { useGLTF } from "@react-three/drei";
 import { useFlightPhysics, INITIAL_PITCH } from "../hooks/useFlightPhysics";
 import type { FlightState } from "../hooks/useFlightPhysics";
 
-const MODEL_URL = "/models/plane/scene.gltf";
+const MODEL_URL = import.meta.env.BASE_URL + "/models/plane/scene.gltf";
 
 interface AirplaneProps {
   groupRef: React.RefObject<THREE.Group | null>;
